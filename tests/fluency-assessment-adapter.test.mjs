@@ -8,6 +8,7 @@ import {
 } from "../gateway/fluency-assessment-adapter.mjs";
 import { createAssessmentResult } from "../apps/fluency-challenge/lib/assessment-contract.mjs";
 import { TranscriptionProviderError } from "../gateway/azure-fast-transcriber.mjs";
+import { AssessmentProviderError } from "../gateway/azure-pronunciation-assessor.mjs";
 import { encryptFluencySession } from "../gateway/student-identity-netlify-adapter.mjs";
 
 const NOW = Date.parse("2026-09-03T10:00:00.000Z");
@@ -247,6 +248,33 @@ test("enhanced transcription failure falls back without discarding pronunciation
   assert.equal(body.assessment.warnings.includes("enhanced_transcript_unavailable"), true);
   assert.equal(savedRequest.metrics.warnings.includes("enhanced_transcript_unavailable"), true);
   assert.deepEqual(diagnostics, [{ code: "TRANSCRIPTION_RATE_LIMITED", status: 503 }]);
+});
+
+test("too little recognized speech asks the student to re-record and saves nothing", async () => {
+  let attemptServiceCalls = 0;
+  const diagnostics = [];
+  const adapter = createFluencyAssessmentAdapter({
+    getEnvironment: () => environment(),
+    now: () => NOW,
+    nonce: () => "FIC-ASSESS-NONCE-BRIEF",
+    requestId: () => "FIC-ASSESS-TASK-BRIEF",
+    reportProviderError: (value) => diagnostics.push(value),
+    fetchImpl: async (url, options) => {
+      if (String(url).endsWith("/fluency-task")) return taskResponse(JSON.parse(options.body).request.requestId);
+      attemptServiceCalls += 1;
+      throw new Error("must not save an unscored attempt");
+    },
+    createAssessor: () => async () => {
+      throw new AssessmentProviderError("SPEECH_TOO_BRIEF", "Too little speech was recognized.", 422);
+    }
+  });
+  const response = await adapter(assessmentRequest());
+  const body = await response.json();
+  assert.equal(response.status, 422);
+  assert.equal(body.code, "speech_too_brief");
+  assert.match(body.error, /重新錄一次/);
+  assert.equal(attemptServiceCalls, 0);
+  assert.deepEqual(diagnostics, []);
 });
 
 test("a stale assignment is rejected before paid assessment", async () => {

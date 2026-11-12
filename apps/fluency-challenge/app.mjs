@@ -9,7 +9,13 @@ import {
   normalizeCompletedRounds
 } from "./lib/round-progress.mjs";
 import { urlWithUnit } from "./lib/unit-url.mjs";
-import { canRetryAssessment, createAssessmentForm, waitForAssessment } from "./lib/assessment-retry.mjs";
+import {
+  canResendSameRecording,
+  canRetryAssessment,
+  createAssessmentForm,
+  MAX_SAME_RECORDING_SUBMISSIONS,
+  waitForAssessment
+} from "./lib/assessment-retry.mjs";
 import {
   biggestGain,
   compareRounds,
@@ -49,7 +55,8 @@ const state = {
   results: [],
   objectUrls: [],
   pendingRecording: null,
-  pendingAttemptId: null
+  pendingAttemptId: null,
+  pendingFailures: 0
 };
 
 elements.loginForm.addEventListener("submit", login_);
@@ -224,6 +231,7 @@ async function stopAndAssess_() {
   state.recorder = null;
   state.pendingRecording = recording;
   state.pendingAttemptId = uuid_();
+  state.pendingFailures = 0;
   state.stopping = false;
   await submitPendingAssessment_();
 }
@@ -265,7 +273,10 @@ async function submitPendingAssessment_() {
     return;
   }
   if (!response?.ok || !body?.assessment) {
-    if (canRetryAssessment(response?.status ?? null) || response?.ok) {
+    // An OK reply without an assessment is treated like a transient failure.
+    const retryStatus = response?.ok ? null : response?.status ?? null;
+    state.pendingFailures += 1;
+    if (canResendSameRecording(retryStatus, state.pendingFailures)) {
       elements.recordButton.disabled = false;
       elements.discardRecordingButton.disabled = false;
       elements.discardRecordingButton.classList.remove("hidden");
@@ -273,8 +284,14 @@ async function submitPendingAssessment_() {
       elements.recordMessage.textContent = "語音服務暫時未完成評測。錄音仍保留在此頁，請勿重新整理；可重新送出同一段，或選擇重新錄製。";
       return;
     }
+    // Only transient failures count as "sent too many times"; a specific
+    // answer about this recording (for example too little speech) is shown as is.
+    const exhausted = canRetryAssessment(retryStatus)
+      && state.pendingFailures >= MAX_SAME_RECORDING_SUBMISSIONS;
     clearPendingRecording_();
-    return resetRoundWithMessage_(body?.error || "這次評測沒有完成，請再錄一次。");
+    return resetRoundWithMessage_(exhausted
+      ? `這段錄音送了 ${MAX_SAME_RECORDING_SUBMISSIONS} 次都沒有完成評測，請重新錄一次；如果還是不行，請舉手告訴老師。`
+      : body?.error || "這次評測沒有完成，請再錄一次。");
   }
   clearPendingRecording_();
   const objectUrl = URL.createObjectURL(recording.blob);
@@ -392,6 +409,7 @@ function discardPendingRecording_() {
 function clearPendingRecording_() {
   state.pendingRecording = null;
   state.pendingAttemptId = null;
+  state.pendingFailures = 0;
   elements.discardRecordingButton.disabled = false;
   elements.discardRecordingButton.classList.add("hidden");
 }

@@ -2,6 +2,14 @@ export function canRetryAssessment(status) {
   return status === null || status === 408 || status === 429 || status >= 500;
 }
 
+// The same recording may be sent this many times in total. After that the
+// student is guided to record again instead of resending forever.
+export const MAX_SAME_RECORDING_SUBMISSIONS = 3;
+
+export function canResendSameRecording(status, failedSubmissions) {
+  return canRetryAssessment(status) && failedSubmissions < MAX_SAME_RECORDING_SUBMISSIONS;
+}
+
 export function createAssessmentForm({ attemptId, assignmentId, unitId, round, audio }) {
   const form = new FormData();
   form.set("attemptId", attemptId);

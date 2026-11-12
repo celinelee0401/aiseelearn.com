@@ -45,7 +45,16 @@ test("continuous assessment rejects empty or incomplete provider evidence", () =
     (error) => error instanceof AssessmentProviderError && error.code === "SPEECH_NOT_RECOGNIZED");
   assert.throws(() => aggregateContinuousSegments([{
     text: "Hi", confidence: 0.8, scores: {}, words: []
-  }], 35_000), (error) => error instanceof AssessmentProviderError && error.code === "PROVIDER_INVALID_RESPONSE");
+  }], 35_000), (error) => error instanceof AssessmentProviderError
+    && error.code === "SPEECH_TOO_BRIEF" && error.status === 422);
+});
+
+test("one or two recognized words ask for a new recording instead of reporting an outage", () => {
+  assert.throws(() => aggregateContinuousSegments([
+    segment("Hello.", 10_000_000, 80, 70),
+    segment("Class.", 110_000_000, 90, 90)
+  ], 30_000), (error) => error instanceof AssessmentProviderError
+    && error.code === "SPEECH_TOO_BRIEF" && error.status === 422);
 });
 
 test("continuous SDK path waits for all recognized events before returning", async () => {

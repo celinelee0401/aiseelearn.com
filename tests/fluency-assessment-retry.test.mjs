@@ -4,7 +4,9 @@ import test from "node:test";
 
 import {
   canRetryAssessment,
-  createAssessmentForm
+  canResendSameRecording,
+  createAssessmentForm,
+  MAX_SAME_RECORDING_SUBMISSIONS
 } from "../apps/fluency-challenge/lib/assessment-retry.mjs";
 
 test("transient assessment failures can resend the same recording", () => {
@@ -14,6 +16,14 @@ test("transient assessment failures can resend the same recording", () => {
   for (const status of [200, 400, 401, 409, 413, 422]) {
     assert.equal(canRetryAssessment(status), false, String(status));
   }
+});
+
+test("the same recording stops being resendable after the submission limit", () => {
+  assert.equal(MAX_SAME_RECORDING_SUBMISSIONS, 3);
+  assert.equal(canResendSameRecording(503, 1), true);
+  assert.equal(canResendSameRecording(null, 2), true);
+  assert.equal(canResendSameRecording(503, 3), false);
+  assert.equal(canResendSameRecording(422, 1), false);
 });
 
 test("a resend preserves the attempt ID, round, and audio bytes", async () => {

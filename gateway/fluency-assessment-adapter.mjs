@@ -193,6 +193,9 @@ export function createFluencyAssessmentAdapter(options = {}) {
       if (error instanceof AssessmentProviderError && error.code === "SPEECH_NOT_RECOGNIZED") {
         return jsonResponse_(422, { code: "speech_not_recognized", error: "這次沒有辨識到足夠的英文語音，請靠近麥克風再試一次。" });
       }
+      if (error instanceof AssessmentProviderError && error.code === "SPEECH_TOO_BRIEF") {
+        return jsonResponse_(422, { code: "speech_too_brief", error: "這次只辨識到很少的英文，請重新錄一次，靠近麥克風並多說一兩句。" });
+      }
       const providerCode = error instanceof AssessmentProviderError
         ? error.code
         : "PROVIDER_UNEXPECTED_ERROR";

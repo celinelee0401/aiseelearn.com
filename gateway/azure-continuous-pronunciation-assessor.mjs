@@ -2,6 +2,7 @@ import { createAssessmentResult } from "../apps/fluency-challenge/lib/assessment
 import { AssessmentProviderError } from "./azure-pronunciation-assessor.mjs";
 
 const DEFAULT_TIMEOUT_MS = 46_000;
+const MIN_SCORED_WORDS = 3;
 
 export function createAzureContinuousPronunciationAssessor(options = {}) {
   const {
@@ -133,7 +134,12 @@ function aggregateSegments_(segments, durationMs) {
     const ticks = Number(word.Duration);
     return sum + (Number.isFinite(ticks) && ticks > 0 ? ticks : 0);
   }, 0);
-  if (validWords.length < 3 || !accuracyValues.length || !offsets.length || !ends.length) {
+  // Fewer than three scored words is a property of this recording: resending
+  // the same audio can never pass, so the student must be told to re-record.
+  if (validWords.length < MIN_SCORED_WORDS) {
+    throw new AssessmentProviderError("SPEECH_TOO_BRIEF", "Too little speech was recognized.", 422);
+  }
+  if (!accuracyValues.length || !offsets.length || !ends.length) {
     throw new AssessmentProviderError("PROVIDER_INVALID_RESPONSE", "Assessment service unavailable.");
   }
   const speechSpan = Math.max(...ends) - Math.min(...offsets);
