@@ -501,3 +501,46 @@ function makePcm16Wav_(durationMs, amplitude) {
 function ascii_(view, offset, value) {
   for (let index = 0; index < value.length; index += 1) view.setUint8(offset + index, value.charCodeAt(index));
 }
+
+
+test("a class-wide burst that hits Azure's rate limit is retried before the student sees an error", async () => {
+  const diagnostics = [];
+  const waits = [];
+  let assessorCalls = 0;
+  const adapter = createFluencyAssessmentAdapter({
+    getEnvironment: () => environment(),
+    now: () => NOW,
+    nonce: (() => { let value = 0; return () => `FIC-ASSESS-NONCE-RETRY-${++value}`; })(),
+    requestId: () => "FIC-ASSESS-TASK-RETRY",
+    reportProviderError: (value) => diagnostics.push(value),
+    retryWait: async (ms) => { waits.push(ms); },
+    retryRandom: () => 0,
+    fetchImpl: async (url, options) => {
+      const forwarded = JSON.parse(options.body);
+      if (String(url).endsWith("/fluency-task")) return taskResponse(forwarded.request.requestId);
+      return new Response(JSON.stringify({
+        status: "ok",
+        requestId: ATTEMPT_REQUEST_ID,
+        attempt: { attemptId: RECORDED_ATTEMPT_ID, round: 1, status: "recorded" }
+      }), { status: 200 });
+    },
+    createAssessor: () => async () => {
+      assessorCalls += 1;
+      if (assessorCalls === 1) throw new AssessmentProviderError("PROVIDER_RATE_LIMITED", "Assessment service unavailable.");
+      return createAssessmentResult({
+        providerName: "fictional",
+        providerVersion: "v1",
+        mode: "unscripted",
+        transcript: "I had a memorable day.",
+        durationMs: 30_000,
+        accuracy: 80,
+        fluency: 75
+      });
+    }
+  });
+  const response = await adapter(assessmentRequest());
+  assert.equal(response.status, 200);
+  assert.equal(assessorCalls, 2);
+  assert.deepEqual(waits, [1_000]);
+  assert.deepEqual(diagnostics, [{ code: "PROVIDER_RATE_LIMITED_RETRY", status: 503 }]);
+});

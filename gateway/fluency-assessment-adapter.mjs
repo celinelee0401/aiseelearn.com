@@ -10,6 +10,7 @@ import {
 } from "./azure-fast-transcriber.mjs";
 import { createAzurePronunciationAssessor, AssessmentProviderError } from "./azure-pronunciation-assessor.mjs";
 import { createAzureContinuousPronunciationAssessor } from "./azure-continuous-pronunciation-assessor.mjs";
+import { withProviderRetry } from "./provider-retry.mjs";
 import { readFluencySession } from "./student-identity-netlify-adapter.mjs";
 import { buildSignedGatewayRequest } from "./signed-request.mjs";
 
@@ -30,6 +31,8 @@ export function createFluencyAssessmentAdapter(options = {}) {
     nonce = () => randomUUID(),
     requestId = () => randomUUID(),
     reportProviderError = () => {},
+    retryWait,
+    retryRandom,
     createAssessor = (environment) => createConfiguredAssessor_(environment, fetchImpl),
     createTranscriber = (environment) => createConfiguredTranscriber_(environment, fetchImpl)
   } = options;
@@ -144,10 +147,14 @@ export function createFluencyAssessmentAdapter(options = {}) {
           (error) => ({ value: null, error })
         )
         : Promise.resolve({ value: null, error: null });
-      let assessment = await assessor({
+      let assessment = await withProviderRetry(() => assessor({
         audio: audioBuffer,
         durationMs: quality.durationMs,
         mode: "unscripted"
+      }), {
+        ...(retryWait ? { wait: retryWait } : {}),
+        ...(retryRandom ? { random: retryRandom } : {}),
+        onRetry: ({ code }) => reportProviderError(Object.freeze({ code: `${code}_RETRY`, status: 503 }))
       });
       const transcription = await transcriptionPromise;
       if (transcription.value) {
